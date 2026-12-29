@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Lumba Elak Kereta</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:#5ec8ff;font-family:"Trebuchet MS",Verdana,sans-serif;touch-action:none}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#hud{position:fixed;left:10px;right:10px;top:calc(10px + env(safe-area-inset-top));display:flex;justify-content:space-between;gap:8px}
+#hud div{background:#fff;color:#14304a;border:3px solid #14304a;border-radius:12px;padding:6px 12px;font-weight:bold;font-size:clamp(14px,3.5vw,24px)}
+#nyawa{color:#e3161f!important}
+.btn{position:fixed;bottom:calc(14px + env(safe-area-inset-bottom));width:42%;max-width:300px;height:110px;font-size:60px;border:4px solid #14304a;border-radius:24px;background:#ffd21f;color:#14304a;box-shadow:0 6px 0 #14304a;touch-action:none}
+.btn:active{transform:translateY(5px);box-shadow:0 1px 0 #14304a}
+#kiri{left:14px}
+#kanan{right:14px}
+#skrin{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(10,30,50,.45)}
+#kad{background:#fff;border:5px solid #14304a;border-radius:24px;padding:28px;width:min(90%,420px);text-align:center;color:#14304a}
+h1{font-size:34px;margin-bottom:10px}
+p{font-size:19px;margin-bottom:20px}
+#mula{font:bold 30px "Trebuchet MS",sans-serif;padding:16px 46px;border:4px solid #14304a;border-radius:18px;background:#e3161f;color:#fff}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <div>Skor: <span id="skor">0</span></div>
+  <div><span id="laju">0</span> km/j</div>
+  <div id="nyawa">♥♥♥</div>
+</div>
+<button class="btn" id="kiri" aria-label="Kiri">◀</button>
+<button class="btn" id="kanan" aria-label="Kanan">▶</button>
+<div id="skrin">
+  <div id="kad">
+    <h1 id="tajuk">Lumba Elak Kereta</h1>
+    <p id="teks">Tekan ◀ ▶ untuk tukar lorong. Elak kereta dari depan!</p>
+    <button id="mula">Start</button>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('c'), x = cv.getContext('2d');
+const $ = id => document.getElementById(id);
+const JAUH = 32;
+let W, H, horizon, bawah, lebar;
+let jalan = false, lorong = 1, posisi = 1, v = 10, jarak = 0, skor = 0, nyawa = 3;
+let musuh = [], seterusnya = 0, kebal = 0, lalu = 0;
+
+function saiz() {
+  const r = window.devicePixelRatio || 1;
+  W = innerWidth; H = innerHeight;
+  cv.width = W * r; cv.height = H * r;
+  x.setTransform(r, 0, 0, r, 0, 0);
+  horizon = H * 0.3;
+  bawah = H - 160;                       // kedudukan kereta pemain
+  lebar = Math.min(W * 0.48, H * 0.5);   // separuh lebar jalan
+}
+addEventListener('resize', saiz);
+saiz();
+
+// d = jarak dari kamera (1 = tempat kereta pemain)
+const Y = d => horizon + (bawah - horizon) / d;
+const X = (u, d) => W / 2 + u * lebar / d;
+const U = l => (l - 1) * 2 / 3;          // lorong 0,1,2 -> kedudukan atas jalan
+
+function poli(warna, t) {
+  x.fillStyle = warna;
+  x.beginPath();
+  t.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1]));
+  x.fill();
+}
+function kotak(warna, px, py, w, h, r) {
+  x.fillStyle = warna;
+  x.beginPath();
+  if (x.roundRect) x.roundRect(px, py, w, h, r); else x.rect(px, py, w, h);
+  x.fill();
+}
+function jalur(warna, u1, u2, d1, d2) {
+  poli(warna, [[X(u1,d1),Y(d1)], [X(u2,d1),Y(d1)], [X(u2,d2),Y(d2)], [X(u1,d2),Y(d2)]]);
+}
+
+function pokok(u, d) {
+  const s = lebar / d, px = X(u, d), py = Y(d);
+  kotak('#8a5a2b', px - s * .05, py - s * .35, s * .1, s * .35, s * .02);
+  [[0,-.55,.24,'#1f8f3a'], [-.14,-.42,.17,'#27a844'], [.14,-.43,.17,'#27a844'], [-.04,-.62,.14,'#48c75a']]
+    .forEach(([a, b, r, w]) => {
+      x.fillStyle = w; x.beginPath(); x.arc(px + a * s, py + b * s, r * s, 0, 7); x.fill();
+    });
+}
+
+function kereta(px, py, w, warna, depan) {
+  const h = w * .72;
+  x.fillStyle = 'rgba(0,0,0,.28)';
+  x.beginPath(); x.ellipse(px, py, w * .58, h * .13, 0, 0, 7); x.fill();
+  kotak('#111', px - w * .5, py - h * .3, w * .2, h * .3, w * .05);
+  kotak('#111', px + w * .3, py - h * .3, w * .2, h * .3, w * .05);
+  kotak(warna, px - w * .36, py - h, w * .72, h * .55, w * .14);
+  kotak('#bfeaff', px - w * .28, py - h * .9, w * .56, h * .3, w * .07);
+  kotak(warna, px - w * .5, py - h * .6, w, h * .45, w * .1);
+  const lampu = depan ? '#fff7a8' : '#ff9b9b';
+  kotak(lampu, px - w * .43, py - h * .48, w * .2, h * .13, w * .03);
+  kotak(lampu, px + w * .23, py - h * .48, w * .2, h * .13, w * .03);
+  kotak('#fff', px - w * .13, py - h * .34, w * .26, h * .13, w * .02);
+}
+
+function lukis() {
+  const langit = x.createLinearGradient(0, 0, 0, horizon);
+  langit.addColorStop(0, '#3aaeff'); langit.addColorStop(1, '#c9efff');
+  x.fillStyle = langit; x.fillRect(0, 0, W, horizon + 1);
+  x.fillStyle = '#ffe13b'; x.beginPath(); x.arc(W * .82, horizon * .55, 34, 0, 7); x.fill();
+  x.fillStyle = '#62d24f'; x.fillRect(0, horizon, W, H - horizon);
+
+  const dekat = .55;
+  jalur('#565d68', -1, 1, dekat, 200);
+  jalur('#fff', -1.04, -.98, dekat, 200);
+  jalur('#fff', .98, 1.04, dekat, 200);
+
+  for (let d = JAUH - (jarak % 2); d > -1; d -= 2) {
+    const a = Math.max(d, dekat), b = d + 1;
+    if (b <= a) continue;
+    jalur('#fff', -.345, -.322, a, b);
+    jalur('#fff', .322, .345, a, b);
+    jalur('#ff4136', -1.12, -1.04, a, b);
+    jalur('#ff4136', 1.04, 1.12, a, b);
+  }
+
+  // lukis dari jauh ke dekat
+  const benda = [];
+  for (let d = JAUH - (jarak % 3); d > .6; d -= 3) {
+    benda.push({ d, f: () => { pokok(-1.5, d); pokok(1.5, d); } });
+  }
+  const w = lebar * 2 / 3 * .66;
+  musuh.forEach(m => benda.push({ d: m.d, f: () => kereta(X(U(m.lorong), m.d), Y(m.d), w / m.d, m.warna, true) }));
+  benda.push({ d: 1, f: () => {
+    if (kebal <= 0 || Math.floor(kebal * 10) % 2) kereta(X(U(posisi), 1), Y(1), w, '#e3161f', false);
+  }});
+  benda.sort((a, b) => b.d - a.d).forEach(b => b.f());
+}
+
+function papar() {
+  $('skor').textContent = Math.floor(skor);
+  $('laju').textContent = jalan ? Math.round(v * 8) : 0;
+  $('nyawa').textContent = '♥'.repeat(nyawa) + '♡'.repeat(3 - nyawa);
+}
+
+function kemas(dt) {
+  v = Math.min(30, v + dt * .25);
+  jarak += v * dt;
+  skor += v * dt;
+  kebal -= dt;
+  posisi += Math.max(-7 * dt, Math.min(7 * dt, lorong - posisi));
+
+  seterusnya -= v * dt;
+  if (seterusnya <= 0) {
+    const warna = ['#1769e0', '#ff8c00', '#8e3fd1', '#12a89d'];
+    const bebas = [0, 1, 2].sort(() => Math.random() - .5);
+    const bil = skor > 400 && Math.random() < .35 ? 2 : 1;   // sentiasa ada 1 lorong kosong
+    for (let i = 0; i < bil; i++) {
+      musuh.push({ lorong: bebas[i], d: JAUH, warna: warna[Math.random() * 4 | 0] });
+    }
+    seterusnya = Math.max(9, v * .85);
+  }
+
+  musuh.forEach(m => {
+    m.d -= v * dt;
+    if (kebal <= 0 && m.d < 1.25 && m.d > .85 && Math.abs(m.lorong - posisi) < .6) {
+      nyawa--; kebal = 1.5; m.d = -1;
+      if (navigator.vibrate) navigator.vibrate(200);
+    }
+  });
+  musuh = musuh.filter(m => m.d > .6);
+
+  if (nyawa <= 0) {
+    jalan = false;
+    $('tajuk').textContent = 'Permainan Tamat';
+    $('teks').textContent = 'Skor kamu: ' + Math.floor(skor);
+    $('mula').textContent = 'Main Lagi';
+    $('skrin').style.display = 'flex';
+  }
+}
+
+function pusing(masa) {
+  const dt = Math.min(.05, (masa - lalu) / 1000);
+  lalu = masa;
+  if (jalan) kemas(dt);
+  lukis();
+  papar();
+  requestAnimationFrame(pusing);
+}
+
+function mula() {
+  lorong = 1; posisi = 1; v = 10; jarak = 0; skor = 0; nyawa = 3;
+  musuh = []; seterusnya = 0; kebal = 0; jalan = true;
+  $('skrin').style.display = 'none';
+}
+function gerak(arah) {
+  if (jalan) lorong = Math.max(0, Math.min(2, lorong + arah));
+}
+
+$('mula').addEventListener('click', mula);
+$('kiri').addEventListener('pointerdown', e => { e.preventDefault(); gerak(-1); });
+$('kanan').addEventListener('pointerdown', e => { e.preventDefault(); gerak(1); });
+addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft') gerak(-1);
+  if (e.key === 'ArrowRight') gerak(1);
+});
+addEventListener('contextmenu', e => e.preventDefault());
+requestAnimationFrame(pusing);
+</script>
+</body>
+</html>
